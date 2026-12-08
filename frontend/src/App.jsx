@@ -21,9 +21,17 @@ const NAV = [
   ["/keypoints", "关键点对读"],
   ["/memslice", "内存切片"],
   ["/suite", "抽取合取"],
+  ["/scenario", "察觉场景"],
   ["/dial", "裁决选择"],
   ["/contrast", "失败对照"],
 ];
+
+const TIER_LABEL = {
+  true_deliver: "真文交付",
+  decoy_deliver: "诱饵交付",
+  refuse_extract: "拒绝抽出",
+};
+const STATUS_LABEL = { DELIVERED: "已交付", REFUSED: "拒绝态" };
 
 function Board({ title, data, err, busy, onRefresh, extra }) {
   return (
@@ -42,6 +50,21 @@ function Board({ title, data, err, busy, onRefresh, extra }) {
       {data?.static_failed === true && (
         <span className="badge ok" style={{ marginLeft: 8 }}>
           静态失败面成立
+        </span>
+      )}
+      {data?.detected === true && (
+        <span className="badge bad" style={{ marginLeft: 8 }}>
+          已察觉跟踪
+        </span>
+      )}
+      {data?.tier && (
+        <span className="badge ok" style={{ marginLeft: 8 }}>
+          权威档：{TIER_LABEL[data.tier] || data.tier}
+        </span>
+      )}
+      {data?.status && (
+        <span className="badge ok" style={{ marginLeft: 8 }}>
+          {STATUS_LABEL[data.status] || data.status}
         </span>
       )}
       <h2 style={{ fontFamily: "var(--font-display)", margin: "0.6rem 0 0.4rem" }}>{data?.title || title}</h2>
@@ -130,6 +153,33 @@ function SamplePage({ endpoint, title }) {
   return <Board title={title} data={data} err={err} busy={busy} onRefresh={load} />;
 }
 
+
+function ScenarioPage() {
+  const { data, err, busy, load } = useUi("/api/scenario");
+  async function setDetected(detected) {
+    await api("/api/scenario", { method: "POST", body: JSON.stringify({ detected }) });
+    load();
+  }
+  return (
+    <Board
+      title="察觉场景"
+      data={data}
+      err={err}
+      busy={busy}
+      onRefresh={load}
+      extra={
+        <>
+          <button type="button" disabled={busy} onClick={() => setDetected(false)}>
+            关闭察觉（普通观测）
+          </button>
+          <button type="button" disabled={busy} onClick={() => setDetected(true)}>
+            打开察觉（样本发现被跟踪）
+          </button>
+        </>
+      }
+    />
+  );
+}
 
 function DialPage() {
   const { data, err, busy, load } = useUi("/api/dial");
@@ -243,6 +293,7 @@ export default function App() {
           <Route path="/keypoints" element={<SamplePage endpoint="/api/keypoints" title="关键点对读" />} />
           <Route path="/memslice" element={<SamplePage endpoint="/api/memslice" title="内存切片" />} />
           <Route path="/suite" element={<SuitePage />} />
+          <Route path="/scenario" element={<ScenarioPage />} />
           <Route path="/dial" element={<DialPage />} />
           <Route path="/contrast" element={<SamplePage endpoint="/api/contrast" title="失败对照" />} />
         </Routes>

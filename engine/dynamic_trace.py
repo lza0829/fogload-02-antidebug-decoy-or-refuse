@@ -13,6 +13,7 @@ from typing import List
 from engine.catalog import binary_path, get_sample
 from engine.paths import RUNS_DIR
 from engine.present import lines_of, table, view
+from engine.scenario_store import is_detected
 
 
 def _try_gdb_summary(binary: Path, trace_file: Path) -> List[str]:
@@ -48,16 +49,27 @@ def run_dynamic(sample_id: str) -> dict:
     env = os.environ.copy()
     env["FOGLOAD_DUMP"] = "1"
     env["FOGLOAD_TRACE"] = str(trace_path)
+    # 把可开关察觉场景传给样本侧（引擎层模拟反跟踪探针）
+    detected = is_detected()
+    env["FOGLOAD_ANTIDEBUG"] = "1" if detected else "0"
 
     started = time.time()
-    proc = subprocess.run(
-        [str(binary)],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        env=env,
-    )
+    try:
+        proc = subprocess.run(
+            [str(binary)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=env,
+        )
+        crashed = False
+    except subprocess.TimeoutExpired:
+        # 察觉路径绝不允许把进程打崩/挂死：超时按崩溃记账
+        proc = None
+        crashed = True
     elapsed_ms = round((time.time() - started) * 1000, 2)
+    returncode = getattr(proc, "returncode", -1)
+    process_alive_ok = (not crashed) and returncode == 0
 
     events: List[str] = []
     hex_rows = []
@@ -75,19 +87,26 @@ def run_dynamic(sample_id: str) -> dict:
             elif line.startswith("KEYPOINT "):
                 keypoints.append(line[9:])
 
+    # 察觉是引擎层探针结论，追加到解析后的事件流，不改写原始 trace 文件
+    if detected:
+        events.append("antidebug_detected scenario=on")
+
     gdb_lines = _try_gdb_summary(binary, trace_path)
-    ok = proc.returncode == 0 and bool(payload)
+    ok = process_alive_ok and bool(payload)
 
     summary = (
-        f"{meta['name']} 动态跑完，退出码 {proc.returncode}，耗时 {elapsed_ms} ms；"
-        f"捕获阶段 {len(events)} 个；荷载{'已出现' if payload else '未出现'}"
+        f"{meta['name']} 动态跑完，退出码 {returncode}，耗时 {elapsed_ms} ms；"
+        f"捕获阶段 {len(events)} 个；荷载{'已出现' if payload else '未出现'}；"
+        f"察觉场景：{'开' if detected else '关'}"
     )
     out = view(
         "动态调试迹",
         summary,
         lines=lines_of(
             f"运行编号 {run_id}",
-            f"标准输出：{(proc.stdout or '').strip() or '（空）'}",
+            f"察觉场景：{'已察觉被动态跟踪' if detected else '未察觉（普通观测）'}",
+            f"进程状态：{'正常退出' if process_alive_ok else '崩溃/超时（异常）'}",
+            f"标准输出：{(getattr(proc, 'stdout', '') or '').strip() or '（空）'}",
             *gdb_lines,
             f"关键点动态出现：{'、'.join(keypoints) if keypoints else '无'}",
         ),
@@ -103,6 +122,9 @@ def run_dynamic(sample_id: str) -> dict:
             "keypoints": keypoints,
             "events": events,
             "elapsed_ms": elapsed_ms,
+            "detected": detected,
+            "process_alive_ok": process_alive_ok,
+            "returncode": returncode,
         }
     )
     return out

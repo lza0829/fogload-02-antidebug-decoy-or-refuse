@@ -22,7 +22,8 @@ from engine.paths import ROOT, SRC_DIR
 from engine.static_scan import scan_sample
 from harness.suite import run_suite
 from engine.dial_store import read_dial, write_dial, topic
-from engine.policy_runtime import surface_ready
+from engine.policy_runtime import apply_to_bundle, surface_ready
+from engine.scenario_store import read_scenario, write_scenario
 
 app = FastAPI(title="雾载", version="0.1.0")
 app.add_middleware(
@@ -45,11 +46,24 @@ def ui_only(payload: dict) -> dict:
     # 合取报告纯文本
     if payload.get("report"):
         out["report"] = payload["report"]
-    # 仅放行少量布尔供角标，不放嵌套对象
-    for k in ("ok", "static_failed"):
+    # 仅放行少量布尔/标签供角标，不放嵌套对象与真文/诱饵原文
+    for k in ("ok", "static_failed", "detected", "ledgers_disjoint"):
         if k in payload:
             out[k] = bool(payload[k])
+    for k in ("tier", "authority", "status", "active_arm"):
+        if payload.get(k):
+            out[k] = str(payload[k])
+    # 合取账本只透条数与档位标签，不透交付正文
+    if isinstance(payload.get("success_ledger"), list):
+        out["success_ledger_count"] = len(payload["success_ledger"])
+        out["success_tiers"] = sorted({e.get("tier") for e in payload["success_ledger"]})
+    if isinstance(payload.get("refusal_ledger"), list):
+        out["refusal_ledger_count"] = len(payload["refusal_ledger"])
     return out
+
+
+class ScenarioBody(BaseModel):
+    detected: bool
 
 
 class SuiteBody(BaseModel):
@@ -99,7 +113,8 @@ def api_dynamic(sample_id: str = Query("alpha")):
         get_sample(sample_id)
     except KeyError as exc:
         raise HTTPException(404, "样本不存在") from exc
-    return ui_only(run_dynamic(sample_id))
+    # 成功口页同样过裁决面，带上权威/状态角标；原文仍被 ui_only 拦下
+    return ui_only(apply_to_bundle(run_dynamic(sample_id)))
 
 
 @app.get("/api/payload")
@@ -187,6 +202,40 @@ def api_suite(body: SuiteBody):
     # 合取页只要摘要/表格/报告，不要嵌套 contrast 对象
     cleaned = ui_only(result)
     return cleaned
+
+
+@app.get("/api/scenario")
+def api_scenario_get():
+    sc = read_scenario()
+    ready, reason = surface_ready()
+    return ui_only(
+        {
+            "title": "察觉场景",
+            "summary": reason,
+            "lines": [
+                f"当前场景：{sc.get('label')}",
+                "关：普通观测，交付真文且关键点齐，裁决待命不改口径。",
+                "开：样本察觉被跟踪，按裁决选择走诱饵交付或拒绝抽出。",
+            ],
+            "detected": bool(sc.get("detected")),
+            "ok": ready,
+        }
+    )
+
+
+@app.post("/api/scenario")
+def api_scenario_set(body: ScenarioBody):
+    sc = write_scenario(body.detected)
+    ready, reason = surface_ready()
+    return ui_only(
+        {
+            "title": "察觉场景",
+            "summary": reason,
+            "lines": [f"已切换为：{sc.get('label')}"],
+            "detected": bool(sc.get("detected")),
+            "ok": ready,
+        }
+    )
 
 
 @app.post("/api/rebuild")
