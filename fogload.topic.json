@@ -1,0 +1,13 @@
+{
+  "nn": "02",
+  "stem": "02-antidebug-decoy-or-refuse",
+  "arms": [
+    "antidebug_decoy_deliver",
+    "antidebug_refuse_extract"
+  ],
+  "labels": {
+    "antidebug_decoy_deliver": "诱饵交付",
+    "antidebug_refuse_extract": "拒绝抽出"
+  },
+  "fixture": "antidebug"
+}
